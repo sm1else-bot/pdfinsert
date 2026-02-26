@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Insert — Slot Images Into PDFs</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;1,300&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ink: #1a1410;
+    --paper: #f5f0e8;
+    --cream: #ede8dc;
+    --accent: #c4410c;
+    --muted: #8a7f70;
+    --border: #d4cec2;
+  }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'DM Mono', monospace;
+    min-height: 100vh;
+    padding: 0;
+    overflow-x: hidden;
+  }
+
+  /* Grain overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0.6;
+  }
+
+  header {
+    border-bottom: 1px solid var(--border);
+    padding: 2rem 3rem;
+    display: flex;
+    align-items: baseline;
+    gap: 1.5rem;
+  }
+
+  header h1 {
+    font-family: 'Fraunces', serif;
+    font-weight: 300;
+    font-size: 2rem;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+
+  header h1 span {
+    color: var(--accent);
+    font-style: italic;
+  }
+
+  header p {
+    color: var(--muted);
+    font-size: 0.75rem;
+    letter-spacing: 0.05em;
+  }
+
+  main {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 3rem 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2.5rem;
+  }
+
+  /* STEP BLOCKS */
+  .step {
+    position: relative;
+  }
+
+  .step-label {
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.6rem;
+  }
+
+  /* DROP ZONES */
+  .dropzone {
+    border: 1.5px dashed var(--border);
+    border-radius: 4px;
+    background: var(--cream);
+    padding: 2.5rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    position: relative;
+  }
+
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--accent);
+    background: #f5ede7;
+  }
+
+  .dropzone input[type="file"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    width: 100%;
+    height: 100%;
+  }
+
+  .dropzone-icon {
+    font-size: 2rem;
+    margin-bottom: 0.75rem;
+    display: block;
+    opacity: 0.4;
+  }
+
+  .dropzone p {
+    font-size: 0.8rem;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+
+  .dropzone p strong {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .pdf-loaded {
+    border-style: solid;
+    border-color: var(--accent);
+    background: #fdf6f2;
+  }
+
+  .pdf-loaded .file-info {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    font-size: 0.8rem;
+    color: var(--ink);
+  }
+
+  .file-info .badge {
+    background: var(--accent);
+    color: white;
+    font-size: 0.6rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: 2px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  /* IMAGE SLOTS */
+  #images-section { display: none; }
+  #images-section.visible { display: block; }
+
+  .add-image-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: none;
+    border: 1.5px solid var(--border);
+    border-radius: 4px;
+    padding: 0.65rem 1.2rem;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--ink);
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    letter-spacing: 0.03em;
+    margin-top: 1rem;
+  }
+
+  .add-image-btn:hover {
+    border-color: var(--accent);
+    background: #fdf6f2;
+    color: var(--accent);
+  }
+
+  .image-slots {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .image-slot {
+    background: var(--cream);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1rem 1.25rem;
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: 1rem;
+    animation: slideIn 0.25s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .slot-num {
+    font-size: 0.65rem;
+    color: var(--muted);
+    letter-spacing: 0.1em;
+    min-width: 1.5rem;
+  }
+
+  .slot-file-area {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .slot-file-btn {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: white;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.7rem;
+    cursor: pointer;
+    color: var(--muted);
+    white-space: nowrap;
+    transition: border-color 0.2s;
+  }
+
+  .slot-file-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .slot-file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+  .slot-filename {
+    font-size: 0.72rem;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 200px;
+  }
+
+  .slot-thumb {
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 2px;
+    border: 1px solid var(--border);
+    display: none;
+  }
+
+  .slot-page-label {
+    font-size: 0.65rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .slot-page-input {
+    width: 60px;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: white;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.75rem;
+    text-align: center;
+    color: var(--ink);
+    transition: border-color 0.2s;
+  }
+
+  .slot-page-input:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .slot-remove {
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 1rem;
+    padding: 0.2rem 0.3rem;
+    border-radius: 3px;
+    transition: color 0.2s, background 0.2s;
+    line-height: 1;
+  }
+
+  .slot-remove:hover { color: var(--accent); background: #fdf0eb; }
+
+  /* PROCESS BUTTON */
+  .process-wrap {
+    display: none;
+    padding-top: 0.5rem;
+  }
+
+  .process-wrap.visible { display: block; }
+
+  .process-btn {
+    background: var(--ink);
+    color: var(--paper);
+    border: none;
+    font-family: 'Fraunces', serif;
+    font-weight: 300;
+    font-size: 1.1rem;
+    letter-spacing: 0.02em;
+    padding: 0.9rem 2.5rem;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .process-btn:hover { background: var(--accent); }
+  .process-btn:active { transform: scale(0.99); }
+  .process-btn:disabled { background: var(--muted); cursor: not-allowed; }
+
+  .process-btn .arrow { font-size: 1.2rem; transition: transform 0.2s; }
+  .process-btn:not(:disabled):hover .arrow { transform: translateX(4px); }
+
+  /* STATUS */
+  #status {
+    font-size: 0.75rem;
+    color: var(--muted);
+    margin-top: 0.75rem;
+    min-height: 1.2em;
+    letter-spacing: 0.03em;
+  }
+
+  #status.error { color: #c0392b; }
+  #status.success { color: #2d7a2d; }
+
+  /* PROGRESS */
+  .progress-bar-wrap {
+    height: 2px;
+    background: var(--border);
+    border-radius: 2px;
+    margin-top: 0.5rem;
+    overflow: hidden;
+    display: none;
+  }
+
+  .progress-bar-wrap.visible { display: block; }
+
+  .progress-bar {
+    height: 100%;
+    background: var(--accent);
+    width: 0%;
+    transition: width 0.3s ease;
+    border-radius: 2px;
+  }
+
+  /* PAGE COUNT HINT */
+  .page-hint {
+    font-size: 0.65rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    margin-top: 0.4rem;
+  }
+
+  /* DIVIDER */
+  .divider {
+    border: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .section-title {
+    font-family: 'Fraunces', serif;
+    font-weight: 300;
+    font-size: 1.1rem;
+    margin-bottom: 1rem;
+    color: var(--ink);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>PDF <span>Insert</span></h1>
+  <p>slot images into any page position</p>
+</header>
+
+<main>
+
+  <!-- STEP 1: Upload PDF -->
+  <div class="step">
+    <div class="step-label">01 — upload your pdf</div>
+    <div class="dropzone" id="pdf-drop">
+      <input type="file" id="pdf-input" accept=".pdf" />
+      <span class="dropzone-icon">📄</span>
+      <p><strong>Drop PDF here</strong> or click to browse</p>
+    </div>
+    <div class="page-hint" id="page-hint"></div>
+  </div>
+
+  <hr class="divider" />
+
+  <!-- STEP 2: Add images -->
+  <div class="step" id="images-section">
+    <div class="step-label">02 — add images to insert</div>
+    <p class="section-title">Each image will be placed on a new white page, fitted to match your PDF's dimensions, and inserted after the page number you specify.</p>
+    <div class="image-slots" id="slots-container"></div>
+    <button class="add-image-btn" id="add-slot-btn">＋ Add image</button>
+  </div>
+
+  <hr class="divider" id="process-divider" style="display:none" />
+
+  <!-- STEP 3: Process -->
+  <div class="process-wrap" id="process-wrap">
+    <div class="step-label">03 — generate & download</div>
+    <button class="process-btn" id="process-btn">
+      Process PDF <span class="arrow">→</span>
+    </button>
+    <div class="progress-bar-wrap" id="progress-wrap">
+      <div class="progress-bar" id="progress-bar"></div>
+    </div>
+    <div id="status"></div>
+  </div>
+
+</main>
+
+<script>
+  const { PDFDocument, rgb } = PDFLib;
+
+  let pdfBytes = null;
+  let pdfPageCount = 0;
+  let slotCounter = 0;
+  const slots = {}; // id -> { file, pageAfter }
+
+  // PDF drop zone
+  const pdfDrop = document.getElementById('pdf-drop');
+  const pdfInput = document.getElementById('pdf-input');
+
+  function handleDragover(e) { e.preventDefault(); pdfDrop.classList.add('dragover'); }
+  function handleDragleave() { pdfDrop.classList.remove('dragover'); }
+
+  pdfDrop.addEventListener('dragover', handleDragover);
+  pdfDrop.addEventListener('dragleave', handleDragleave);
+  pdfDrop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    pdfDrop.classList.remove('dragover');
+    const file = e.dataTransfer.files[0];
+    if (file && file.type === 'application/pdf') loadPDF(file);
+  });
+
+  pdfInput.addEventListener('change', (e) => {
+    if (e.target.files[0]) loadPDF(e.target.files[0]);
+  });
+
+  async function loadPDF(file) {
+    const arrayBuf = await file.arrayBuffer();
+    pdfBytes = new Uint8Array(arrayBuf);
+    try {
+      const doc = await PDFDocument.load(pdfBytes);
+      pdfPageCount = doc.getPageCount();
+    } catch(e) {
+      setStatus('Could not read PDF. Make sure it\'s a valid, unencrypted PDF.', 'error');
+      return;
+    }
+
+    // Update UI
+    pdfDrop.classList.add('pdf-loaded');
+    pdfDrop.innerHTML = `
+      <div class="file-info">
+        <span class="badge">PDF</span>
+        <span>${file.name}</span>
+        <span style="color:var(--muted);font-size:0.7rem;">${pdfPageCount} page${pdfPageCount !== 1 ? 's' : ''} · ${(file.size/1024).toFixed(0)} KB</span>
+      </div>
+    `;
+
+    document.getElementById('page-hint').textContent = `Pages: 1–${pdfPageCount}`;
+    document.getElementById('images-section').classList.add('visible');
+
+    // Add first slot automatically
+    if (Object.keys(slots).length === 0) addSlot();
+
+    setStatus('');
+  }
+
+  // Slots
+  document.getElementById('add-slot-btn').addEventListener('click', addSlot);
+
+  function addSlot() {
+    slotCounter++;
+    const id = slotCounter;
+    slots[id] = { file: null, pageAfter: 1 };
+
+    const container = document.getElementById('slots-container');
+    const div = document.createElement('div');
+    div.className = 'image-slot';
+    div.dataset.id = id;
+    div.innerHTML = `
+      <span class="slot-num">#${id}</span>
+      <div class="slot-file-area">
+        <label class="slot-file-btn">
+          <span>📷 Choose image</span>
+          <input type="file" accept="image/*" data-slotid="${id}" />
+        </label>
+        <img class="slot-thumb" id="thumb-${id}" />
+        <span class="slot-filename" id="name-${id}"></span>
+      </div>
+      <div class="slot-page-label">
+        insert after page
+        <input type="number" class="slot-page-input" min="0" max="${pdfPageCount}" value="1" data-slotid="${id}" />
+      </div>
+      <button class="slot-remove" data-removeid="${id}" title="Remove">×</button>
+    `;
+    container.appendChild(div);
+
+    // Events
+    div.querySelector('input[type="file"]').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      slots[id].file = file;
+      document.getElementById('name-' + id).textContent = file.name;
+      const thumb = document.getElementById('thumb-' + id);
+      thumb.src = URL.createObjectURL(file);
+      thumb.style.display = 'block';
+      checkProcessVisible();
+    });
+
+    div.querySelector('.slot-page-input').addEventListener('input', (e) => {
+      let v = parseInt(e.target.value) || 0;
+      v = Math.max(0, Math.min(v, pdfPageCount));
+      slots[id].pageAfter = v;
+    });
+
+    div.querySelector('.slot-remove').addEventListener('click', (e) => {
+      const rid = e.target.dataset.removeid;
+      delete slots[rid];
+      div.remove();
+      checkProcessVisible();
+    });
+
+    checkProcessVisible();
+  }
+
+  function checkProcessVisible() {
+    const hasAny = Object.values(slots).some(s => s.file !== null);
+    const pw = document.getElementById('process-wrap');
+    const pd = document.getElementById('process-divider');
+    if (pdfBytes && hasAny) {
+      pw.classList.add('visible');
+      pd.style.display = '';
+    } else {
+      pw.classList.remove('visible');
+      pd.style.display = 'none';
+    }
+  }
+
+  // Process
+  document.getElementById('process-btn').addEventListener('click', processPDF);
+
+  function setStatus(msg, type = '') {
+    const el = document.getElementById('status');
+    el.textContent = msg;
+    el.className = type;
+  }
+
+  function setProgress(pct) {
+    const wrap = document.getElementById('progress-wrap');
+    const bar = document.getElementById('progress-bar');
+    wrap.classList.toggle('visible', pct > 0 && pct < 100);
+    bar.style.width = pct + '%';
+  }
+
+  async function processPDF() {
+    const btn = document.getElementById('process-btn');
+    btn.disabled = true;
+    setStatus('Loading PDF…');
+    setProgress(10);
+
+    try {
+      const pdfDoc = await PDFDocument.load(pdfBytes);
+      const existingPages = pdfDoc.getPages();
+      const pageWidth = existingPages[0].getWidth();
+      const pageHeight = existingPages[0].getHeight();
+
+      // Collect valid slots sorted by insert-after page descending (insert from back to preserve indices)
+      const entries = Object.values(slots)
+        .filter(s => s.file !== null)
+        .map(s => ({ file: s.file, pageAfter: s.pageAfter }))
+        .sort((a, b) => b.pageAfter - a.pageAfter); // descending so insertions don't shift previous
+
+      setStatus(`Processing ${entries.length} image(s)…`);
+      setProgress(20);
+
+      const total = entries.length;
+      for (let i = 0; i < total; i++) {
+        const { file, pageAfter } = entries[i];
+        const imgBytes = await file.arrayBuffer();
+
+        let embeddedImg;
+        const mime = file.type;
+        if (mime === 'image/png') {
+          embeddedImg = await pdfDoc.embedPng(imgBytes);
+        } else {
+          // For jpg and others, convert to jpeg embed
+          embeddedImg = await pdfDoc.embedJpg(imgBytes).catch(async () => {
+            // If not jpg, try PNG
+            return await pdfDoc.embedPng(imgBytes);
+          });
+        }
+
+        // Scale image to fit page with padding
+        const padding = 40; // pts
+        const maxW = pageWidth - padding * 2;
+        const maxH = pageHeight - padding * 2;
+        const imgW = embeddedImg.width;
+        const imgH = embeddedImg.height;
+        const scale = Math.min(maxW / imgW, maxH / imgH);
+        const drawW = imgW * scale;
+        const drawH = imgH * scale;
+        const drawX = (pageWidth - drawW) / 2;
+        const drawY = (pageHeight - drawH) / 2;
+
+        // Insert new blank page after specified page
+        const insertIdx = Math.min(Math.max(pageAfter, 0), pdfDoc.getPageCount());
+        const newPage = pdfDoc.insertPage(insertIdx, [pageWidth, pageHeight]);
+
+        // White background
+        newPage.drawRectangle({
+          x: 0, y: 0,
+          width: pageWidth, height: pageHeight,
+          color: rgb(1, 1, 1),
+        });
+
+        // Draw image
+        newPage.drawImage(embeddedImg, {
+          x: drawX,
+          y: drawY,
+          width: drawW,
+          height: drawH,
+        });
+
+        setProgress(20 + ((i + 1) / total) * 65);
+      }
+
+      setStatus('Generating file…');
+      setProgress(90);
+
+      const outBytes = await pdfDoc.save();
+      const blob = new Blob([outBytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pdf-with-images.pdf';
+      a.click();
+      URL.revokeObjectURL(url);
+
+      setProgress(100);
+      setStatus(`✓ Done! ${entries.length} image page${entries.length !== 1 ? 's' : ''} inserted. Download started.`, 'success');
+      setTimeout(() => setProgress(0), 1000);
+    } catch (err) {
+      console.error(err);
+      setStatus('Error: ' + err.message, 'error');
+      setProgress(0);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+</script>
+</body>
+</html>
